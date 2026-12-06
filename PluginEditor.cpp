@@ -587,23 +587,23 @@ void DaydreamAudioProcessorEditor::resized()
     osSelector.setBounds     (row.removeFromLeft (osW));
     sizeSelector.setBounds   (row);
 
-    // 2. Band 4 (Top): AIR SHELF (y ≈ 0.165)
-    placeNorm (highGainKnob, 0.28f, 0.165f, 0.28f, 0.165f);
-    placeNorm (highFreqKnob, 0.72f, 0.165f, 0.22f, 0.135f);
+    // 2. Band 4 (Top): AIR SHELF (y ≈ 0.180, shifted +0.015 down)
+    placeNorm (highGainKnob, 0.28f, 0.180f, 0.28f, 0.165f);
+    placeNorm (highFreqKnob, 0.72f, 0.180f, 0.22f, 0.135f);
 
-    // 3. Band 3: HIGH-MID TUBE BELL (y ≈ 0.365)
-    placeNorm (hmGainKnob,   0.23f, 0.365f, 0.28f, 0.165f);
-    placeNorm (hmFreqKnob,   0.57f, 0.365f, 0.21f, 0.130f);
-    placeNorm (hmQKnob,      0.83f, 0.365f, 0.21f, 0.130f);
+    // 3. Band 3: HIGH-MID TUBE BELL (y ≈ 0.380, shifted +0.015 down)
+    placeNorm (hmGainKnob,   0.23f, 0.380f, 0.28f, 0.165f);
+    placeNorm (hmFreqKnob,   0.57f, 0.380f, 0.21f, 0.130f);
+    placeNorm (hmQKnob,      0.83f, 0.380f, 0.21f, 0.130f);
 
-    // 4. Band 2: LOW-MID WDF INDUCTOR (y ≈ 0.565)
-    placeNorm (lmGainKnob,   0.23f, 0.565f, 0.28f, 0.165f);
-    placeNorm (lmFreqKnob,   0.57f, 0.565f, 0.21f, 0.130f);
-    placeNorm (lmQKnob,      0.83f, 0.565f, 0.21f, 0.130f);
+    // 4. Band 2: LOW-MID WDF INDUCTOR (y ≈ 0.580, shifted +0.015 down)
+    placeNorm (lmGainKnob,   0.23f, 0.580f, 0.28f, 0.165f);
+    placeNorm (lmFreqKnob,   0.57f, 0.580f, 0.21f, 0.130f);
+    placeNorm (lmQKnob,      0.83f, 0.580f, 0.21f, 0.130f);
 
-    // 5. Band 1 (Bottom): LOW SHELF (y ≈ 0.765)
-    placeNorm (lowGainKnob,  0.28f, 0.765f, 0.28f, 0.165f);
-    placeNorm (lowFreqKnob,  0.72f, 0.765f, 0.22f, 0.135f);
+    // 5. Band 1 (Bottom): LOW SHELF (y ≈ 0.780, shifted +0.015 down)
+    placeNorm (lowGainKnob,  0.28f, 0.780f, 0.28f, 0.165f);
+    placeNorm (lowFreqKnob,  0.72f, 0.780f, 0.22f, 0.135f);
 
     // 6. Bottom Footer Strip: Logo Reserve (Left) | Horizontal Meters (Right)
     footerLogoBounds  = juce::Rectangle<int> (
@@ -636,7 +636,7 @@ void DaydreamAudioProcessorEditor::paint (juce::Graphics& g)
         const float W = static_cast<float> (getWidth());
         const float H = static_cast<float> (getHeight());
         g.setColour (DaydreamPalette::accentParchment.withAlpha (0.08f));
-        for (float yNorm : { 0.072f, 0.265f, 0.465f, 0.665f, 0.875f })
+        for (float yNorm : { 0.072f, 0.280f, 0.480f, 0.680f, 0.875f })
             g.drawHorizontalLine (static_cast<int> (std::round (yNorm * H)), 14.0f, W - 14.0f);
 
         g.setColour (DaydreamPalette::accentParchment);
