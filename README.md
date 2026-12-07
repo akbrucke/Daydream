@@ -1,3 +1,5 @@
+![GitHub Release](https://img.shields.io/github/v/release/akbrucke/Daydream?color=%23722D2D) [![Windows](https://custom-icon-badges.demolab.com/badge/Windows-0078D6?logo=windows11&logoColor=white)](#) [![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](#)  
+
 # Daydream
 Analog-modeled 4-band tube mastering equalizer made with JUCE Framework and chowdsp_wdf, vibe-coded and then refined with a human touch
 
@@ -35,15 +37,12 @@ Daydream incorporates an internal +6.5 dB nominal drive offset into the Input Ir
 
 ## Screenshots  
 
-<img width="360" height="679" alt="Daydream" src="https://github.com/user-attachments/assets/e88847c6-a827-4cc7-9dcc-ecb10e007027" />
+<img width="360" height="754" alt="Daydream" src="https://github.com/user-attachments/assets/c1831807-17f1-4a2f-8079-be727e363433" />  
 
-# Installation
+## Installation
+Currently, Daydream is released for Windows (VST3, CLAP) and Linux (CLAP.) Mac releases are coming soon. To grab the latest prebuilt release, head to the [releases page.](https://github.com/akbrucke/Daydream/releases) Included with the release download is a thorough user manual.  
 
-Currently, Daydream is released for Windows 10/11 only, but Mac and Linux releases are coming soon. To grab the latest prebuilt release, head to the [releases page.](https://github.com/akbrucke/Daydream/releases) Included with the release download is a thorough user manual.  
-
-## Building from Source (Windows)
-
-Daydream uses CMake and automatically fetches JUCE and `chowdsp_wdf` during configuration. No manual SDK downloads or git submodules are required.
+## Building from Source (Windows)  
 
 ### Prerequisites
 * **Git**
@@ -59,10 +58,11 @@ Daydream uses CMake and automatically fetches JUCE and `chowdsp_wdf` during conf
 And then compile the release build:  
 `cmake --build build --config Release`
 
-3. Locate & Install the VST3 Plugin  
-The finished VST3 bundle will be located in `build\Daydream_artefacts\Release\VST3\Daydream.vst3`  
+3. Locate & Install the VST3/CLAP Plugin  
+The finished VST3 bundle/CLAP plugin will be located in `build\Daydream_artefacts\Release`  
 Copy `Daydream.vst3` into your system VST3 folder so your DAW can detect it.  
-On Windows, this would be: `C:\Program Files\Common Files\VST3\`
+On Windows, this would be: `C:\Program Files\Common Files\VST3\`  
+Or, for CLAP, copy `Daydream.clap` into `C:\Program Files\Common Files\CLAP`  
 
 ## Building from Source (macOS, Apple silicon)
 
@@ -81,32 +81,32 @@ On Windows, this would be: `C:\Program Files\Common Files\VST3\`
 `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release`   
 then `cmake --build build`  
 
-3. Locate & Install the VST3 Plugin  
-The finished VST3 bundle will be located in `build\Daydream_artefacts\Release\VST3\Daydream.vst3`  
+3. Locate & Install the VST3/AU Plugin  
+The finished VST3/AU bundles will be located in `build/Daydream_artefacts/Release`  
 Copy `Daydream.vst3` into your system VST3 folder so your DAW can detect it.  
 On macOS, this would be: `~/Library/Audio/Plug-Ins/VST3/`  
-
-- *Note that Logic Pro and GarageBand only load Audio Units, so they won't see the VST3*  
+Or, for AU, copy `Daydream.component` into `~/Library/Audio/Plug-Ins/Components/`  
 
 ## Building from Source (Linux)  
 
 ### Prerequisites  
-* JUCE requires standard C++ build tools along with X11, FreeType, ALSA, and WebKit/GTK development headers to compile VST3 targets on Linux.  
 
-### Build Steps
+- Daydream requires standard C++ build tools along with X11, FreeType, ALSA, and WebKit/GTK to compile CLAP targets on Linux. The CMakeLists.txt automatically fetches JUCE and CLAP.  
+
+### Build Steps  
 
 1. Clone the repository  
 
-2. Open a terminal in the root folder and run  
+2. Open a terminal in the root folder and run:  
 `cmake -B build -DCMAKE_BUILD_TYPE=Release`  
-And then compile the release build:  
-`cmake --build build --config Release`  
+And then compile the CLAP release target:  
+`cmake --build build --config Release --target Daydream_CLAP`  
 
-3. Locate & Install the VST3 Plugin
-The finished VST3 bundle will be located in `build\Daydream_artefacts\Release\VST3\Daydream.vst3`  
-Copy `Daydream.vst3` into your system VST3 folder so your DAW can detect it.  
-On Linux, this would be: `~/.vst3`  
+3. Locate & Install the CLAP Plugin  
+The finished CLAP binary will be located at `build/Daydream_artefacts/Release/CLAP/Daydream.clap`  
+Copy `Daydream.clap` into your local CLAP folder so your DAW can detect it:  
+`~/.clap` 
 
 ## Changelog  
-DAYDREAM v1.0.0 (Built December 4th, 2026)  
+DAYDREAM v1.0.0 (Built December 6th, 2026)  
 -Released  
