@@ -134,6 +134,17 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 {
     juce::ScopedNoDenormals noDenormals;
 
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        float* data = buffer.getWritePointer (ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            const float x = data[i];
+            if (! std::isfinite (x) || std::abs (x) < 1.0e-30f)
+                data[i] = 0.0f;
+        }
+    }
+
     const int numSamples  = buffer.getNumSamples();
     const int numChannels = std::min (2, buffer.getNumChannels());
 
@@ -263,7 +274,9 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            const float outSample = static_cast<float> (doubleBuffer.getSample (ch, i)) * outGain;
+            float outSample = static_cast<float> (doubleBuffer.getSample (ch, i)) * outGain;
+            if (! std::isfinite (outSample) || std::abs (outSample) < 1.0e-30f)
+                outSample = 0.0f;
             buffer.setSample (ch, i, outSample);
             peakOut = std::max (peakOut, std::abs (outSample));
         }
