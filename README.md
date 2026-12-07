@@ -42,6 +42,8 @@ Daydream incorporates an internal +6.5 dB nominal drive offset into the Input Ir
 ## Installation
 Currently, Daydream is released for Windows (VST3, CLAP) and Linux (CLAP.) Mac releases are coming soon. To grab the latest prebuilt release, head to the [releases page.](https://github.com/akbrucke/Daydream/releases) Included with the release download is a thorough user manual.  
 
+If building from source, Daydream uses CMake and automatically fetches JUCE, chowdsp_wdf, and CLAP during configuration.  
+
 ## Building from Source (Windows)  
 
 ### Prerequisites
