@@ -411,8 +411,8 @@ private:
     juce::SmoothedValue<float> outTrimSmoothed;
 
     // Unity gain calibration across Input Iron -> 12AX7 -> 12AU7 -> Output Iron
-    static constexpr float circuitNominalDriveDb = 6.5f;
-    static constexpr float circuitUnityOffsetDb  = -5.45f;
+    static constexpr float circuitNominalDriveDb = 2.0f;
+    static constexpr float circuitUnityOffsetDb  = -0.95f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DaydreamAudioProcessor)
 };
