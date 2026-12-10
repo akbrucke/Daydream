@@ -102,24 +102,23 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
         oversamplers[static_cast<size_t> (i)]->reset();
     }
 
-    juce::dsp::ProcessSpec spec { sampleRate, static_cast<juce::uint32> (samplesPerBlock), 2 };
+    currentOsIndex   = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    circuitEngaged   = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    pendingOsIndex   = currentOsIndex;
+    pendingEngaged   = circuitEngaged;
+    transitionAction = TransitionAction::none;
+    transitionGain   = 1.0f;
+    transitionInc    = 1.0f / (0.015f * static_cast<float> (sampleRate)); // 15 ms fade
 
-    currentOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
-    osFadeInc       = 1.0f / (0.01f * static_cast<float> (sampleRate)); // 10 ms ramp
-    osFadeGain      = 1.0f;
-    osFadeStep      = 0.0f;
-    osSwitchPending = false;
     const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
     const double osRate = sampleRate * static_cast<double> (osFactor);
 
     for (int ch = 0; ch < 2; ++ch)
         channels[static_cast<size_t> (ch)].prepare (osRate);
 
-    const int osLatency = static_cast<int> (std::round (
-        oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples()));
     // setLatencySamples (osLatency);
     setLatencySamples (static_cast<int> (std::round (
-        oversamplers[1]->getLatencyInSamples())));   // always report the 16x latency
+        oversamplers[1]->getLatencyInSamples())));
 
     inGainSmoothed.reset (sampleRate, 0.02);
     outTrimSmoothed.reset (sampleRate, 0.02);
@@ -159,25 +158,63 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         peakIn = std::max (peakIn, buffer.getMagnitude (ch, 0, numSamples));
     meterInDb.store (peakIn > 1.0e-6f ? juce::Decibels::gainToDecibels (peakIn) : -60.0f);
 
-    const bool engaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
-    if (! engaged)
+    const bool targetEngaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    const int  targetOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+
+    // Trigger a smooth 15 ms fade-out whenever OS or Bypass changes
+    if (transitionAction == TransitionAction::none)
+    {
+        if (targetEngaged != circuitEngaged)
+        {
+            pendingEngaged   = targetEngaged;
+            transitionAction = TransitionAction::toggleBypass;
+        }
+        else if (circuitEngaged && targetOsIndex != currentOsIndex)
+        {
+            pendingOsIndex   = targetOsIndex;
+            transitionAction = TransitionAction::switchOs;
+        }
+    }
+    else
+    {
+        pendingEngaged = targetEngaged;
+        pendingOsIndex = targetOsIndex;
+    }
+
+    // Only skip DSP once we are fully settled in the bypassed state
+    if (! circuitEngaged && transitionAction == TransitionAction::none)
     {
         meterOutDb.store (meterInDb.load());
         tubeHeatLevel.store (0.0f);
         return;
     }
 
-    const int targetOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    // If currently bypassed and fading out before re-engaging, mute dry smoothly until switch point
+    if (! circuitEngaged)
+    {
+        float peakOut = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (transitionAction != TransitionAction::none)
+            {
+                transitionGain = std::max (0.0f, transitionGain - transitionInc);
+                if (transitionGain <= 0.0f)
+                {
+                    executeTransition();
+                    // Remainder of this block will be silence until next block engages cleanly
+                }
+            }
 
-    if (! osSwitchPending && targetOsIndex != currentOsIndex)
-    {
-        pendingOsIndex    = targetOsIndex;
-        osSwitchPending = true;
-        osFadeStep      = -osFadeInc;   // start fading out
-    }
-    else if (osSwitchPending)
-    {
-        pendingOsIndex = targetOsIndex;     // follow the latest request during the fade
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                const float s = buffer.getSample (ch, i) * (circuitEngaged ? 0.0f : transitionGain);
+                buffer.setSample (ch, i, s);
+                peakOut = std::max (peakOut, std::abs (s));
+            }
+        }
+        meterOutDb.store (peakOut > 1.0e-6f ? juce::Decibels::gainToDecibels (peakOut) : -60.0f);
+        tubeHeatLevel.store (0.0f);
+        return;
     }
 
     inGainSmoothed.setTargetValue  (apvts.getRawParameterValue ("inGain")->load());
@@ -263,16 +300,22 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // Downsample
     activeOs.processSamplesDown (baseBlock);
 
-    // Output Trim + Unity Calibration + switch fade
     float peakOut = 0.0f;
     for (int i = 0; i < numSamples; ++i)
     {
-        const float totalOutDb = outTrimSmoothed.getNextValue() + circuitUnityOffsetDb;
-        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb) * osFadeGain;
+        if (transitionAction != TransitionAction::none)
+        {
+            transitionGain = std::max (0.0f, transitionGain - transitionInc);
+            if (transitionGain <= 0.0f)
+                executeTransition();
+        }
+        else if (transitionGain < 1.0f)
+        {
+            transitionGain = std::min (1.0f, transitionGain + transitionInc);
+        }
 
-        osFadeGain = juce::jlimit (0.0f, 1.0f, osFadeGain + osFadeStep);
-        if (osFadeGain >= 1.0f)
-            osFadeStep = 0.0f;
+        const float totalOutDb = outTrimSmoothed.getNextValue() + circuitUnityOffsetDb;
+        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb) * transitionGain;
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -283,10 +326,6 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
             peakOut = std::max (peakOut, std::abs (outSample));
         }
     }
-
-    // Once the output is fully silent, perform the switch and fade back in
-    if (osSwitchPending && osFadeGain <= 0.0f)
-        performOsSwitch (pendingOsIndex);
 
     meterOutDb.store (peakOut > 1.0e-6f ? juce::Decibels::gainToDecibels (peakOut) : -60.0f);
 }
@@ -315,21 +354,48 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     return new DaydreamAudioProcessor();
 }
 
-void DaydreamAudioProcessor::performOsSwitch (int newIndex)
+void DaydreamAudioProcessor::executeTransition()
 {
-    currentOsIndex = newIndex;
+    if (transitionAction == TransitionAction::toggleBypass)
+    {
+        circuitEngaged = pendingEngaged;
+        if (circuitEngaged)
+        {
+            // Reset & settle tube DC state before fading wet signal back in
+            const double osFactor = (currentOsIndex == 0) ? 8.0 : 16.0;
+            const double osRate   = getSampleRate() * osFactor;
+            oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
+            for (int ch = 0; ch < 2; ++ch)
+                channels[static_cast<size_t> (ch)].prepare (osRate);
+        }
+    }
+    else if (transitionAction == TransitionAction::switchOs)
+    {
+        currentOsIndex = pendingOsIndex;
+        const double osFactor = (currentOsIndex == 0) ? 8.0 : 16.0;
+        const double osRate   = getSampleRate() * osFactor;
 
-    auto& os = *oversamplers[static_cast<size_t> (currentOsIndex)];
-    os.reset();
+        oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
+        for (int ch = 0; ch < 2; ++ch)
+            channels[static_cast<size_t> (ch)].prepare (osRate);
+    }
 
-    const double osFactor = (currentOsIndex == 0) ? 8.0 : 16.0;
-    const double osRate   = getSampleRate() * osFactor;
+    // If user toggled the other control mid-fade, chain into it while still at 0.0f gain
+    const bool latestEngaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    const int  latestOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
 
-    for (int ch = 0; ch < 2; ++ch)
-        channels[static_cast<size_t> (ch)].prepare (osRate);
-
-    // setLatencySamples (static_cast<int> (std::round (os.getLatencyInSamples())));
-
-    osSwitchPending = false;
-    osFadeStep      = osFadeInc;    // fade back in
+    if (latestEngaged != circuitEngaged)
+    {
+        pendingEngaged   = latestEngaged;
+        transitionAction = TransitionAction::toggleBypass;
+    }
+    else if (circuitEngaged && latestOsIndex != currentOsIndex)
+    {
+        pendingOsIndex   = latestOsIndex;
+        transitionAction = TransitionAction::switchOs;
+    }
+    else
+    {
+        transitionAction = TransitionAction::none;
+    }
 }
