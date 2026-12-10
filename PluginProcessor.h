@@ -401,8 +401,15 @@ private:
     std::array<DaydreamChannelStrip, 2> channels;
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<double>>, 2> oversamplers; // 8x and 16x OS
-    int currentOsIndex = 0; // 0 -> 8x OS, 1 -> 16x OS
+    int   currentOsIndex    = 0; // 0 -> 8x OS, 1 -> 16x OS
+    int   pendingOsIndex    = 0;
+    bool  osSwitchPending   = false;
+    float osFadeGain        = 1.0f;
+    float osFadeStep        = 0.0f;
+    float osFadeInc         = 0.0f;
 
+    void performOsSwitch (int newIdx);
+    
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Lagrange3rd> dryAlignDelay { 128 };
     juce::AudioBuffer<float> dryDelayBuffer;
     juce::AudioBuffer<double> doubleBuffer;

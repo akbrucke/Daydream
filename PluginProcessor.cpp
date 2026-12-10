@@ -105,6 +105,10 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     juce::dsp::ProcessSpec spec { sampleRate, static_cast<juce::uint32> (samplesPerBlock), 2 };
 
     currentOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    osFadeInc       = 1.0f / (0.01f * static_cast<float> (sampleRate)); // 10 ms ramp
+    osFadeGain      = 1.0f;
+    osFadeStep      = 0.0f;
+    osSwitchPending = false;
     const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
     const double osRate = sampleRate * static_cast<double> (osFactor);
 
@@ -113,7 +117,9 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 
     const int osLatency = static_cast<int> (std::round (
         oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples()));
-    setLatencySamples (osLatency);
+    // setLatencySamples (osLatency);
+    setLatencySamples (static_cast<int> (std::round (
+        oversamplers[1]->getLatencyInSamples())));   // always report the 16x latency
 
     inGainSmoothed.reset (sampleRate, 0.02);
     outTrimSmoothed.reset (sampleRate, 0.02);
@@ -161,23 +167,18 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         return;
     }
 
-    const int targetOsIdx = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
-if (targetOsIdx != currentOsIndex)
-{
-    currentOsIndex = targetOsIdx;
-    oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
+    const int targetOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
 
-    const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
-    const double osRate = getSampleRate() * static_cast<double> (osFactor);
-
-    const int osLatency = static_cast<int> (std::round (
-        oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples()));
-
-    for (int ch = 0; ch < 2; ++ch)
-        channels[static_cast<size_t> (ch)].prepare (osRate);
-
-    setLatencySamples (osLatency);
-}
+    if (! osSwitchPending && targetOsIndex != currentOsIndex)
+    {
+        pendingOsIndex    = targetOsIndex;
+        osSwitchPending = true;
+        osFadeStep      = -osFadeInc;   // start fading out
+    }
+    else if (osSwitchPending)
+    {
+        pendingOsIndex = targetOsIndex;     // follow the latest request during the fade
+    }
 
     inGainSmoothed.setTargetValue  (apvts.getRawParameterValue ("inGain")->load());
     outTrimSmoothed.setTargetValue (apvts.getRawParameterValue ("outTrim")->load());
@@ -262,12 +263,16 @@ if (targetOsIdx != currentOsIndex)
     // Downsample
     activeOs.processSamplesDown (baseBlock);
 
-    // Output Trim + Unity Calibration
+    // Output Trim + Unity Calibration + switch fade
     float peakOut = 0.0f;
     for (int i = 0; i < numSamples; ++i)
     {
         const float totalOutDb = outTrimSmoothed.getNextValue() + circuitUnityOffsetDb;
-        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb);
+        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb) * osFadeGain;
+
+        osFadeGain = juce::jlimit (0.0f, 1.0f, osFadeGain + osFadeStep);
+        if (osFadeGain >= 1.0f)
+            osFadeStep = 0.0f;
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -278,6 +283,10 @@ if (targetOsIdx != currentOsIndex)
             peakOut = std::max (peakOut, std::abs (outSample));
         }
     }
+
+    // Once the output is fully silent, perform the switch and fade back in
+    if (osSwitchPending && osFadeGain <= 0.0f)
+        performOsSwitch (pendingOsIndex);
 
     meterOutDb.store (peakOut > 1.0e-6f ? juce::Decibels::gainToDecibels (peakOut) : -60.0f);
 }
@@ -304,4 +313,23 @@ void DaydreamAudioProcessor::setStateInformation (const void* data, int sizeInBy
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new DaydreamAudioProcessor();
+}
+
+void DaydreamAudioProcessor::performOsSwitch (int newIndex)
+{
+    currentOsIndex = newIndex;
+
+    auto& os = *oversamplers[static_cast<size_t> (currentOsIndex)];
+    os.reset();
+
+    const double osFactor = (currentOsIndex == 0) ? 8.0 : 16.0;
+    const double osRate   = getSampleRate() * osFactor;
+
+    for (int ch = 0; ch < 2; ++ch)
+        channels[static_cast<size_t> (ch)].prepare (osRate);
+
+    // setLatencySamples (static_cast<int> (std::round (os.getLatencyInSamples())));
+
+    osSwitchPending = false;
+    osFadeStep      = osFadeInc;    // fade back in
 }

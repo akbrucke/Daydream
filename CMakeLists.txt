@@ -5,6 +5,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_COLOR_DIAGNOSTICS ON)
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(
+        -fdiagnostics-color=always
+        -fdiagnostics-show-template-tree
+        -fmax-errors=3
+    )
+endif()
+
 include(FetchContent)
 
 # Optional local dependency cache root (override via -DHPA_LOCAL_DEPS_DIR=... or env var)
@@ -82,6 +90,10 @@ juce_add_plugin(Daydream
     PLUGIN_CODE Dydr
     FORMATS ${DAYDREAM_JUCE_FORMATS}
     PRODUCT_NAME "Daydream"
+)
+
+target_include_directories(Daydream SYSTEM PRIVATE
+    ${chowdsp_wdf_SOURCE_DIR}
 )
 
 juce_add_binary_data(PluginAssets
