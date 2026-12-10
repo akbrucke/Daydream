@@ -8,11 +8,12 @@ DaydreamAudioProcessor::DaydreamAudioProcessor()
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     // Index 0 -> order 3 (8x OS), Index 1 -> order 4 (16x OS)
+    // Linear-phase FIR (equiripple) oversampling
     for (int i = 0; i < 2; ++i)
     {
         const size_t order = static_cast<size_t> (i + 3);
         oversamplers[static_cast<size_t> (i)] = std::make_unique<juce::dsp::Oversampling<double>> (
-            2, order, juce::dsp::Oversampling<double>::filterHalfBandPolyphaseIIR, true);
+            2, order, juce::dsp::Oversampling<double>::filterHalfBandFIREquiripple, true);
     }
 }
 
@@ -94,7 +95,6 @@ bool DaydreamAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
 void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     doubleBuffer.setSize (2, samplesPerBlock);
-    dryDelayBuffer.setSize (2, samplesPerBlock);
 
     for (int i = 0; i < 2; ++i)
     {
@@ -103,8 +103,6 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     }
 
     juce::dsp::ProcessSpec spec { sampleRate, static_cast<juce::uint32> (samplesPerBlock), 2 };
-    dryAlignDelay.prepare (spec);
-    dryAlignDelay.reset();
 
     currentOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
     const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
@@ -113,9 +111,9 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     for (int ch = 0; ch < 2; ++ch)
         channels[static_cast<size_t> (ch)].prepare (osRate);
 
-    const float osLatency = static_cast<float> (oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples());
-    dryAlignDelay.setDelay (osLatency);
-    setLatencySamples (static_cast<int> (std::round (osLatency)));
+    const int osLatency = static_cast<int> (std::round (
+        oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples()));
+    setLatencySamples (osLatency);
 
     inGainSmoothed.reset (sampleRate, 0.02);
     outTrimSmoothed.reset (sampleRate, 0.02);
@@ -127,7 +125,6 @@ void DaydreamAudioProcessor::releaseResources()
 {
     for (auto& os : oversamplers)
         os->reset();
-    dryAlignDelay.reset();
 }
 
 void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -165,22 +162,22 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     }
 
     const int targetOsIdx = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
-    if (targetOsIdx != currentOsIndex)
-    {
-        currentOsIndex = targetOsIdx;
-        oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
-        dryAlignDelay.reset();
+if (targetOsIdx != currentOsIndex)
+{
+    currentOsIndex = targetOsIdx;
+    oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
 
-        const int osFactor    = (currentOsIndex == 0) ? 8 : 16;
-        const double osRate   = getSampleRate() * static_cast<double> (osFactor);
-        const float osLatency = static_cast<float> (oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples());
+    const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
+    const double osRate = getSampleRate() * static_cast<double> (osFactor);
 
-        for (int ch = 0; ch < 2; ++ch)
-            channels[static_cast<size_t> (ch)].prepare (osRate);
+    const int osLatency = static_cast<int> (std::round (
+        oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples()));
 
-        dryAlignDelay.setDelay (osLatency);
-        setLatencySamples (static_cast<int> (std::round (osLatency)));
-    }
+    for (int ch = 0; ch < 2; ++ch)
+        channels[static_cast<size_t> (ch)].prepare (osRate);
+
+    setLatencySamples (osLatency);
+}
 
     inGainSmoothed.setTargetValue  (apvts.getRawParameterValue ("inGain")->load());
     outTrimSmoothed.setTargetValue (apvts.getRawParameterValue ("outTrim")->load());

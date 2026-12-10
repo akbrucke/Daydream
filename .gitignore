@@ -74,5 +74,6 @@ vcpkg_installed/
 Testing/
 .cache/
 
-# VSCode files
+# VSCode and Claude files
 .vs/
+CLAUDE.md
