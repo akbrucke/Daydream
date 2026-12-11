@@ -406,27 +406,22 @@ private:
     std::array<DaydreamChannelStrip, 2> channels;
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<double>>, 2> oversamplers; // 8x and 16x OS
-    int   currentOsIndex    = 0; // 0 -> 8x OS, 1 -> 16x OS
-    enum class TransitionAction
-    {
-        none,
-        switchOs,
-        toggleBypass
-    };
+    int   currentOsIndex       = 0; // 0 -> 8x OS, 1 -> 16x OS
+    int   pendingOsIndex       = 0;
+    int   reportedLatencySamples = 0;
+    int   os8AlignSamples      = 0;
+    bool  osSwitchPending      = false;
+    float osFadeGain           = 1.0f;
+    float osFadeInc            = 0.0f;
 
-    TransitionAction transitionAction = TransitionAction::none;
-    int   pendingOsIndex  = 0;
-    bool  circuitEngaged  = true;
-    bool  pendingEngaged  = true;
-    float transitionGain  = 1.0f;
-    float transitionInc   = 0.0f;
+  void performOsSwitch (int newIndex, int numSamplesInBlock);
 
-    void executeTransition();
-
-    void performOsSwitch (int newIdx);
-    
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None>  dryAlignDelay { 256 };
+    juce::dsp::DelayLine<double, juce::dsp::DelayLineInterpolationTypes::None> os8AlignDelay { 64 };
+    juce::AudioBuffer<float>  dryBuffer;
     juce::AudioBuffer<double> doubleBuffer;
 
+    juce::SmoothedValue<float> engageMixSmoothed;
     juce::SmoothedValue<float> inGainSmoothed;
     juce::SmoothedValue<float> outTrimSmoothed;
 

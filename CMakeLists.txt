@@ -92,9 +92,14 @@ juce_add_plugin(Daydream
     PRODUCT_NAME "Daydream"
 )
 
-get_target_property(CHOWDSP_WDF_INC chowdsp::chowdsp_wdf INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(CHOWDSP_WDF_REAL_TARGET chowdsp::chowdsp_wdf ALIASED_TARGET)
+if(NOT CHOWDSP_WDF_REAL_TARGET)
+    set(CHOWDSP_WDF_REAL_TARGET chowdsp_wdf)
+endif()
+
+get_target_property(CHOWDSP_WDF_INC "${CHOWDSP_WDF_REAL_TARGET}" INTERFACE_INCLUDE_DIRECTORIES)
 if(CHOWDSP_WDF_INC)
-    set_target_properties(chowdsp::chowdsp_wdf PROPERTIES
+    set_target_properties("${CHOWDSP_WDF_REAL_TARGET}" PROPERTIES
         INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CHOWDSP_WDF_INC}"
     )
 endif()
