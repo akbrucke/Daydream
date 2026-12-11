@@ -1,11 +1,11 @@
 [Setup]
 AppName=Daydream
-AppVersion=1.0.0
+AppVersion=1.0.5
 AppPublisher=Hanging Puppet Audio
 DefaultDirName={autopf64}\Hanging Puppet Audio\Daydream
 DefaultGroupName=Hanging Puppet Audio\Daydream
 OutputDir=..\installer_out
-OutputBaseFilename=Daydream-1.0.0-Windows-Setup
+OutputBaseFilename=Daydream-1.0.5-Windows-Setup
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2
