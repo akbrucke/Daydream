@@ -110,5 +110,9 @@ Copy `Daydream.clap` into your local CLAP folder so your DAW can detect it:
 `~/.clap` 
 
 ## Changelog  
+DAYDREAM v1.0.5 (Built December 11th, 2026)  
+-Switched from minimum-phase IIR oversampling to linear-phase FIR  
+-Re-calibrated internal gain staging  
+
 DAYDREAM v1.0.0 (Built December 6th, 2026)  
 -Released  
