@@ -8,11 +8,12 @@ DaydreamAudioProcessor::DaydreamAudioProcessor()
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     // Index 0 -> order 3 (8x OS), Index 1 -> order 4 (16x OS)
+    // Linear-phase FIR (equiripple) oversampling
     for (int i = 0; i < 2; ++i)
     {
         const size_t order = static_cast<size_t> (i + 3);
         oversamplers[static_cast<size_t> (i)] = std::make_unique<juce::dsp::Oversampling<double>> (
-            2, order, juce::dsp::Oversampling<double>::filterHalfBandPolyphaseIIR, true);
+            2, order, juce::dsp::Oversampling<double>::filterHalfBandFIREquiripple, true);
     }
 }
 
@@ -93,8 +94,8 @@ bool DaydreamAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts)
 
 void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    dryBuffer.setSize (2, samplesPerBlock);
     doubleBuffer.setSize (2, samplesPerBlock);
-    dryDelayBuffer.setSize (2, samplesPerBlock);
 
     for (int i = 0; i < 2; ++i)
     {
@@ -102,20 +103,39 @@ void DaydreamAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
         oversamplers[static_cast<size_t> (i)]->reset();
     }
 
-    juce::dsp::ProcessSpec spec { sampleRate, static_cast<juce::uint32> (samplesPerBlock), 2 };
-    dryAlignDelay.prepare (spec);
+    const int lat16 = static_cast<int> (std::round (oversamplers[1]->getLatencyInSamples()));
+    const int lat8  = static_cast<int> (std::round (oversamplers[0]->getLatencyInSamples()));
+
+    reportedLatencySamples = lat16;
+    os8AlignSamples        = std::max (0, lat16 - lat8);
+    setLatencySamples (reportedLatencySamples);
+
+    const juce::dsp::ProcessSpec monoOrStereoSpec { sampleRate, static_cast<juce::uint32> (samplesPerBlock), 2 };
+    dryAlignDelay.prepare (monoOrStereoSpec);
+    dryAlignDelay.setMaximumDelayInSamples (std::max (256, reportedLatencySamples + 16));
+    dryAlignDelay.setDelay (static_cast<float> (reportedLatencySamples));
     dryAlignDelay.reset();
 
-    currentOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    os8AlignDelay.prepare (monoOrStereoSpec);
+    os8AlignDelay.setMaximumDelayInSamples (std::max (64, os8AlignSamples + 16));
+    os8AlignDelay.setDelay (static_cast<float> (os8AlignSamples));
+    os8AlignDelay.reset();
+
+    currentOsIndex  = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    pendingOsIndex  = currentOsIndex;
+    osSwitchPending = false;
+    osFadeGain      = 1.0f;
+    osFadeInc       = 1.0f / (0.015f * static_cast<float> (sampleRate)); // 15 ms ramp
+
     const int osFactor  = (currentOsIndex == 0) ? 8 : 16;
     const double osRate = sampleRate * static_cast<double> (osFactor);
 
     for (int ch = 0; ch < 2; ++ch)
         channels[static_cast<size_t> (ch)].prepare (osRate);
 
-    const float osLatency = static_cast<float> (oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples());
-    dryAlignDelay.setDelay (osLatency);
-    setLatencySamples (static_cast<int> (std::round (osLatency)));
+    const bool initialEngaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    engageMixSmoothed.reset (sampleRate, 0.015);
+    engageMixSmoothed.setCurrentAndTargetValue (initialEngaged ? 1.0f : 0.0f);
 
     inGainSmoothed.reset (sampleRate, 0.02);
     outTrimSmoothed.reset (sampleRate, 0.02);
@@ -127,7 +147,9 @@ void DaydreamAudioProcessor::releaseResources()
 {
     for (auto& os : oversamplers)
         os->reset();
+
     dryAlignDelay.reset();
+    os8AlignDelay.reset();
 }
 
 void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -151,42 +173,61 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     if (numSamples == 0 || numChannels == 0)
         return;
 
+    if (dryBuffer.getNumSamples() < numSamples)
+        dryBuffer.setSize (2, numSamples, false, false, true);
+    if (doubleBuffer.getNumSamples() < numSamples)
+        doubleBuffer.setSize (2, numSamples, false, false, true);
+
     float peakIn = 0.0f;
     for (int ch = 0; ch < numChannels; ++ch)
         peakIn = std::max (peakIn, buffer.getMagnitude (ch, 0, numSamples));
     meterInDb.store (peakIn > 1.0e-6f ? juce::Decibels::gainToDecibels (peakIn) : -60.0f);
 
-    const bool engaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
-    if (! engaged)
+    // Always feed the latency-aligned dry delay line so bypass transitions are instantaneous and phase-coherent
+    for (int ch = 0; ch < numChannels; ++ch)
     {
-        meterOutDb.store (meterInDb.load());
+        const float* inPtr = buffer.getReadPointer (ch);
+        float* dryPtr      = dryBuffer.getWritePointer (ch);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            dryAlignDelay.pushSample (ch, inPtr[i]);
+            dryPtr[i] = dryAlignDelay.popSample (ch);
+        }
+    }
+
+    const bool targetEngaged = apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    engageMixSmoothed.setTargetValue (targetEngaged ? 1.0f : 0.0f);
+
+    // Pure bypassed fast-path once the 15 ms crossfade has fully settled to 0.0
+    if (! engageMixSmoothed.isSmoothing() && engageMixSmoothed.getCurrentValue() <= 0.0f)
+    {
+        float peakOut = 0.0f;
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            buffer.copyFrom (ch, 0, dryBuffer, ch, 0, numSamples);
+            peakOut = std::max (peakOut, buffer.getMagnitude (ch, 0, numSamples));
+        }
+
+        meterOutDb.store (peakOut > 1.0e-6f ? juce::Decibels::gainToDecibels (peakOut) : -60.0f);
         tubeHeatLevel.store (0.0f);
         return;
     }
 
-    const int targetOsIdx = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
-    if (targetOsIdx != currentOsIndex)
+    // Track oversampling switch requests
+    const int targetOsIndex = juce::jlimit (0, 1, static_cast<int> (apvts.getRawParameterValue ("oversampling")->load()));
+    if (! osSwitchPending && targetOsIndex != currentOsIndex)
     {
-        currentOsIndex = targetOsIdx;
-        oversamplers[static_cast<size_t> (currentOsIndex)]->reset();
-        dryAlignDelay.reset();
-
-        const int osFactor    = (currentOsIndex == 0) ? 8 : 16;
-        const double osRate   = getSampleRate() * static_cast<double> (osFactor);
-        const float osLatency = static_cast<float> (oversamplers[static_cast<size_t> (currentOsIndex)]->getLatencyInSamples());
-
-        for (int ch = 0; ch < 2; ++ch)
-            channels[static_cast<size_t> (ch)].prepare (osRate);
-
-        dryAlignDelay.setDelay (osLatency);
-        setLatencySamples (static_cast<int> (std::round (osLatency)));
+        pendingOsIndex  = targetOsIndex;
+        osSwitchPending = true;
+    }
+    else if (osSwitchPending)
+    {
+        pendingOsIndex = targetOsIndex;
     }
 
     inGainSmoothed.setTargetValue  (apvts.getRawParameterValue ("inGain")->load());
     outTrimSmoothed.setTargetValue (apvts.getRawParameterValue ("outTrim")->load());
-
-    if (doubleBuffer.getNumSamples() < numSamples)
-        doubleBuffer.setSize (2, numSamples, false, false, true);
 
     // Apply Input Gain + Nominal Tube Operating Calibration
     for (int i = 0; i < numSamples; ++i)
@@ -265,18 +306,48 @@ void DaydreamAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // Downsample
     activeOs.processSamplesDown (baseBlock);
 
-    // Output Trim + Unity Calibration
+    // Pad 8x output by (lat16 - lat8) samples so 8x and 16x share identical group delay
+    if (currentOsIndex == 0 && os8AlignSamples > 0)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            double* wetPtr = doubleBuffer.getWritePointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                os8AlignDelay.pushSample (ch, wetPtr[i]);
+                wetPtr[i] = os8AlignDelay.popSample (ch);
+            }
+        }
+    }
+
+    // Output Trim, OS Switch Ramp, and Latency-Aligned Wet/Dry Bypass Crossfade
     float peakOut = 0.0f;
     for (int i = 0; i < numSamples; ++i)
     {
+        if (osSwitchPending)
+        {
+            osFadeGain = std::max (0.0f, osFadeGain - osFadeInc);
+            if (osFadeGain <= 0.0f)
+                performOsSwitch (pendingOsIndex, numSamples);
+        }
+        else if (osFadeGain < 1.0f)
+        {
+            osFadeGain = std::min (1.0f, osFadeGain + osFadeInc);
+        }
+
         const float totalOutDb = outTrimSmoothed.getNextValue() + circuitUnityOffsetDb;
-        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb);
+        const float outGain    = juce::Decibels::decibelsToGain (totalOutDb) * osFadeGain;
+        const float mix        = engageMixSmoothed.getNextValue();
 
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            float outSample = static_cast<float> (doubleBuffer.getSample (ch, i)) * outGain;
+            const float drySample = dryBuffer.getSample (ch, i);
+            const float wetSample = static_cast<float> (doubleBuffer.getSample (ch, i)) * outGain;
+            float outSample       = drySample * (1.0f - mix) + wetSample * mix;
+
             if (! std::isfinite (outSample) || std::abs (outSample) < 1.0e-30f)
                 outSample = 0.0f;
+
             buffer.setSample (ch, i, outSample);
             peakOut = std::max (peakOut, std::abs (outSample));
         }
@@ -307,4 +378,33 @@ void DaydreamAudioProcessor::setStateInformation (const void* data, int sizeInBy
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new DaydreamAudioProcessor();
+}
+
+void DaydreamAudioProcessor::performOsSwitch (int newIndex, int numSamplesInBlock)
+{
+    currentOsIndex = newIndex;
+
+    auto& os = *oversamplers[static_cast<size_t> (currentOsIndex)];
+    os.reset();
+    os8AlignDelay.reset();
+
+    // Prime the FIR filter tap buffers with one silent block to avoid cold-start transient
+    if (numSamplesInBlock > 0 && doubleBuffer.getNumSamples() >= numSamplesInBlock)
+    {
+        doubleBuffer.clear (0, numSamplesInBlock);
+        juce::dsp::AudioBlock<double> primeBlock (doubleBuffer.getArrayOfWritePointers(),
+                                                  2,
+                                                  static_cast<size_t> (numSamplesInBlock));
+        os.processSamplesUp (primeBlock);
+        os.processSamplesDown (primeBlock);
+        doubleBuffer.clear (0, numSamplesInBlock);
+    }
+
+    const double osFactor = (currentOsIndex == 0) ? 8.0 : 16.0;
+    const double osRate   = getSampleRate() * osFactor;
+
+    for (int ch = 0; ch < 2; ++ch)
+        channels[static_cast<size_t> (ch)].prepare (osRate);
+
+    osSwitchPending = false;
 }

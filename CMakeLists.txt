@@ -1,9 +1,17 @@
 cmake_minimum_required(VERSION 3.22)
 project(Daydream VERSION 1.0.0)
 
+set(CMAKE_C_COMPILER=clang)
+set(CMAKE_CXX_COMPILER=clang++)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND UNIX AND NOT APPLE)
+    add_link_options(-fuse-ld=lld)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_COLOR_DIAGNOSTICS ON)
+
 
 include(FetchContent)
 
@@ -83,6 +91,18 @@ juce_add_plugin(Daydream
     FORMATS ${DAYDREAM_JUCE_FORMATS}
     PRODUCT_NAME "Daydream"
 )
+
+get_target_property(CHOWDSP_WDF_REAL_TARGET chowdsp::chowdsp_wdf ALIASED_TARGET)
+if(NOT CHOWDSP_WDF_REAL_TARGET)
+    set(CHOWDSP_WDF_REAL_TARGET chowdsp_wdf)
+endif()
+
+get_target_property(CHOWDSP_WDF_INC "${CHOWDSP_WDF_REAL_TARGET}" INTERFACE_INCLUDE_DIRECTORIES)
+if(CHOWDSP_WDF_INC)
+    set_target_properties("${CHOWDSP_WDF_REAL_TARGET}" PROPERTIES
+        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${CHOWDSP_WDF_INC}"
+    )
+endif()
 
 juce_add_binary_data(PluginAssets
     SOURCES

@@ -143,6 +143,11 @@ private:
             couplingAlpha = 1.0 - omegaCouple;
 
             reset();
+            double dummyAct = 0.0;
+            for (int i = 0; i < 64; ++i)
+                processSample (0.0, dummyAct);
+            couplingX1 = millerState;
+            couplingY1 = 0.0;
         }
 
         void reset()
@@ -401,12 +406,22 @@ private:
     std::array<DaydreamChannelStrip, 2> channels;
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<double>>, 2> oversamplers; // 8x and 16x OS
-    int currentOsIndex = 0; // 0 -> 8x OS, 1 -> 16x OS
+    int   currentOsIndex       = 0; // 0 -> 8x OS, 1 -> 16x OS
+    int   pendingOsIndex       = 0;
+    int   reportedLatencySamples = 0;
+    int   os8AlignSamples      = 0;
+    bool  osSwitchPending      = false;
+    float osFadeGain           = 1.0f;
+    float osFadeInc            = 0.0f;
 
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Lagrange3rd> dryAlignDelay { 128 };
-    juce::AudioBuffer<float> dryDelayBuffer;
+  void performOsSwitch (int newIndex, int numSamplesInBlock);
+
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None>  dryAlignDelay { 256 };
+    juce::dsp::DelayLine<double, juce::dsp::DelayLineInterpolationTypes::None> os8AlignDelay { 64 };
+    juce::AudioBuffer<float>  dryBuffer;
     juce::AudioBuffer<double> doubleBuffer;
 
+    juce::SmoothedValue<float> engageMixSmoothed;
     juce::SmoothedValue<float> inGainSmoothed;
     juce::SmoothedValue<float> outTrimSmoothed;
 
